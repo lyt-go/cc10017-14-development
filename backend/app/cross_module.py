@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.joint_signs import joint_store, present_sign
 from app.store import store
 
 
@@ -71,6 +72,15 @@ def cross_module_chain(project_id: str = "") -> dict[str, Any]:
         chain["profiles"] = [pf for pf in profiles if pf.get("所属项目") == proj_id]
         chain["seismic_surveys"] = [s for s in seismic
                                     if proj_id in str(s.get("备注说明", ""))]
+        # 剖面借用物探解释的区段联签：按涉及本项目的剖面/测线聚合。
+        profile_nos = {str(pf.get("剖面编号", "")) for pf in chain["profiles"]}
+        line_nos = {str(s.get("测线编号", "")) for s in chain["seismic_surveys"]}
+        chain["joint_signs"] = [
+            present_sign(row) for row in joint_store.rows()
+            if str(row.get("所属项目", "")) == proj_id
+            or row.get("剖面编号") in profile_nos
+            or row.get("测线编号") in line_nos
+        ]
         chain["param_stats"] = [
             ps for ps in param_stats
             if proj_id in str(ps.get("统计范围", ""))
@@ -106,6 +116,11 @@ def cross_module_summary() -> dict[str, Any]:
         "total_projects": len(projects),
         "total_boreholes": len(boreholes),
         "modules": {},
+        "joint_signs": {
+            "total": len(joint_store.rows()),
+            "formal": sum(1 for row in joint_store.rows() if row.get("status") == "已联签"),
+            "pending": sum(1 for row in joint_store.rows() if row.get("pending")),
+        },
     }
 
     module_keys = [

@@ -211,14 +211,39 @@
       <details class="detail-section" v-if="chain.profiles.length">
         <summary>剖面图（{{ chain.profiles.length }}份）</summary>
         <table class="mini-table">
-          <thead><tr><th>剖面编号</th><th>起点</th><th>终点</th><th>水平/垂直比例尺</th><th>状态</th></tr></thead>
+          <thead><tr><th>剖面编号</th><th>起点</th><th>终点</th><th>水平/垂直比例尺</th><th>联签</th><th>状态</th></tr></thead>
           <tbody>
             <tr v-for="pf in chain.profiles" :key="pf.id">
               <td>{{ pf['剖面编号'] }}</td>
               <td>{{ pf['剖面起点'] }}</td>
               <td>{{ pf['剖面终点'] }}</td>
               <td>{{ pf['水平比例尺'] }} / {{ pf['垂直比例尺'] }}</td>
+              <td>{{ pf['联签编号'] || '—' }}</td>
               <td>{{ pf.status }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+
+      <!-- Joint signs -->
+      <details class="detail-section" v-if="chain.joint_signs && chain.joint_signs.length">
+        <summary>区段联签（{{ chain.joint_signs.length }}条）</summary>
+        <table class="mini-table">
+          <thead><tr><th>联签编号</th><th>剖面</th><th>测线</th><th>材料</th><th>里程(m)</th><th>状态</th><th>正式用证</th></tr></thead>
+          <tbody>
+            <tr v-for="js in chain.joint_signs" :key="js.id">
+              <td>{{ js['联签编号'] }}</td>
+              <td>{{ js['剖面编号'] }}</td>
+              <td>{{ js['测线编号'] }}</td>
+              <td>{{ js['材料编号'] }}</td>
+              <td>{{ js['本轮里程(m)'] }}</td>
+              <td>{{ js.status }}</td>
+              <td>
+                <template v-if="js['正式用证编号']">
+                  {{ js['正式用证编号'] }} / {{ js['用证材料编号'] }} / {{ js['用证里程(m)'] }}m
+                </template>
+                <template v-else>—</template>
+              </td>
             </tr>
           </tbody>
         </table>

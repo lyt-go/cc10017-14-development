@@ -51,12 +51,12 @@
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
-              v-for="action in meta.actions"
+              v-for="action in actionsFor(row)"
               :key="action"
               class="link"
               type="button"
               :data-testid="`action-${row.id}-${action}`"
-              @click="runAction(action, row)"
+              @click="runRowAction(action, row)"
             >
               {{ action }}
             </button>
@@ -75,7 +75,11 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <input
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            :required="!OPTIONAL_CREATE_FIELDS.includes(field)"
+          />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -90,6 +94,15 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <section v-if="actionMessage || errorMessage" class="action-result" data-testid="action-result">
+      <p>{{ actionMessage || errorMessage }}</p>
+      <div v-if="actionValues.length" class="action-values">
+        <span v-for="item in actionValues" :key="item.label" class="action-value">
+          <b>{{ item.label }}</b>：{{ item.value || '—' }}
+        </span>
+      </div>
+    </section>
   </section>
 </template>
 
@@ -105,11 +118,22 @@ import {
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
+// 联签动作只在这些模块上出现，且需要携带材料/联签信息。
+// 交接在「区段联签」台账里办理；制图员从剖面端发审核请求，物探端负责撤回和正式用证回执。
+const JOINT_ACTIONS: Record<string, string[]> = {
+  profile_section: ['发出审核请求'],
+  seismic_survey: ['撤回申请', '联签回执'],
+}
+// 新建时可留空的关联字段：物探解释在登记区段联签时回填，不强制填写。
+const OPTIONAL_CREATE_FIELDS = ['联签编号', '备注说明']
+
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const actionMessage = ref('')
+const actionValues = ref<{ label: string; value: string }[]>([])
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -165,11 +189,76 @@ async function submitCreate() {
   }
 }
 
-async function runAction(action: string, row: EntryRow) {
+/** 联签相关动作需要物探提供的区段信息，先按模块和行状态过滤展示。 */
+function actionsFor(row: EntryRow): string[] {
+  const joint = JOINT_ACTIONS[meta.key]
+  if (!joint) return meta.actions
+  const tracked = Boolean(row['联签编号']) || meta.key === 'seismic_survey'
+  if (!tracked) return meta.actions
+  return [...meta.actions, ...joint]
+}
+
+/** 物探/剖面两端在回复前都要能辨认本轮正由哪份材料接受确认。 */
+function reportAction(message: string, entry: Record<string, unknown> | null | undefined) {
+  actionMessage.value = message
+  if (!entry) {
+    actionValues.value = []
+    return
+  }
+  const brief = (entry['区段情况'] ?? {}) as Record<string, unknown>
+  const items: { label: string; value: string }[] = []
+  const seen = new Set<string>()
+  const push = (label: string, value: unknown) => {
+    if (value === undefined || value === null || String(value) === '' || seen.has(label)) return
+    seen.add(label)
+    items.push({ label, value: String(value) })
+  }
+  const joinItems = (value: unknown, fields: string[]) =>
+    Array.isArray(value)
+      ? (value as Record<string, unknown>[])
+          .map((item) => fields.map((field) => item[field]).filter(Boolean).join(' '))
+          .filter(Boolean)
+          .join('、')
+      : value
+  push('联签编号', entry['联签编号'] ?? entry['本轮联签编号'])
+  push('本轮正由材料接受确认', entry['当前确认材料编号'])
+  push('确认里程(m)', entry['当前确认里程(m)'])
+  push('可采用区段', joinItems(entry['可采用区段'], ['材料编号', '里程(m)']))
+  push('正式用证编号', entry['正式用证编号'])
+  push('正式用证里程(m)', joinItems(entry['正式用证里程'], ['用证里程(m)']))
+  push('正式用证里程(m)', entry['用证里程(m)'])
+  push('正式用证材料编号', entry['用证材料编号'])
+  push('仍在正式剖面中使用的区段', joinItems(entry['仍在正式剖面中使用的区段'], []))
+  push('可撤回里程(m)', joinItems(entry['可撤回里程(m)'], []))
+  push('可撤回里程(m)', joinItems(brief['可撤回里程(m)'], []))
+  push('仍在正式剖面中使用的区段', joinItems(brief['仍在正式剖面中使用的区段'], []))
+  actionValues.value = items
+}
+
+async function runRowAction(action: string, row: EntryRow) {
+  const jointSignActions = JOINT_ACTIONS[meta.key] ?? []
+  if (!jointSignActions.includes(action)) {
+    await runAction(action, row)
+    return
+  }
+  const values: Record<string, string> = {}
+  // 物探行没有联签字段时，用测线编号让后端定位本轮联签。
+  if (action === '发出审核请求' || action === '撤回申请' || action === '联签回执') {
+    values['联签编号'] = String(row['联签编号'] ?? '')
+  }
+  if (action === '撤回申请') {
+    values['材料编号'] = String(row['材料编号'] ?? '')
+  }
+  await runAction(action, row, values)
+}
+
+async function runAction(action: string, row: EntryRow, values: Record<string, string> = {}) {
   errorMessage.value = ''
+  actionMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
+    reportAction(result.message, result.entry as Record<string, unknown> | undefined)
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'

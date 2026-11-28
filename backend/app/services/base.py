@@ -71,6 +71,12 @@ class BaseModuleService:
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         return entry, f"{self.ENTITY}已{action}"
 
+    def run_action_with_values(
+        self, entry_id: int, action: str, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """带业务参数的动作入口；默认忽略参数，需要材料信息的模块自行覆盖。"""
+        return self.run_action(entry_id, action)
+
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""
         rows = store.rows(self.MODULE)
